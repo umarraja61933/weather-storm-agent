@@ -1,0 +1,11 @@
+
+fastapi
+uvicorn[standard]
+deepagents
+langchain-openai
+httpx
+python-dotenv
+pydantic
+reportlab
+sqlalchemy
+aiosqlite

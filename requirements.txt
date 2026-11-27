@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+httpx
+pydantic
+sqlalchemy[asyncio]
+python-dotenv
+deepagents
+langchain-google-genai
+reportlab
+streamlit
+requests

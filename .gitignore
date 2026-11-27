@@ -1,0 +1,22 @@
+# Virtual environments & caches
+backend/.venv/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Secrets & environment files
+backend/.env
+.env
+
+# Local database & generated reports
+backend/*.db
+*.db
+backend/generated_reports/
+generated_reports/
+
+# Node / build artifacts (if any)
+node_modules/
+dist/
+build/
