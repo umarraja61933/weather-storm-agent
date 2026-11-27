@@ -1,6 +1,27 @@
+import asyncio
 import os
-import requests
+import sys
+from pathlib import Path
 import streamlit as st
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+BACKEND_DIR = ROOT_DIR / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+for key in ("GOOGLE_API_KEY", "GEMINI_MODEL"):
+    if not os.getenv(key):
+        try:
+            val = st.secrets.get(key)
+            if val:
+                os.environ[key] = str(val)
+        except Exception:
+            pass
+
+from app.agents.weather_agent import weather_agent
+from app.analysis.storm_analyzer import analyze_storm_risk
+from app.services.pdf_service import generate_weather_report_pdf
+from app.services.weather_service import get_weather
 
 st.set_page_config(
     page_title="StormPulse AI — Weather & Storm Prediction Studio",
@@ -8,20 +29,14 @@ st.set_page_config(
     layout="centered",
 )
 
-# Read backend URL silently from environment / Streamlit secrets (no UI input box)
-def get_backend_url() -> str:
-    url = os.getenv("BACKEND_API_URL", "").strip()
-    if not url:
-        try:
-            url = str(st.secrets.get("BACKEND_API_URL", "")).strip()
-        except Exception:
-            url = ""
-    if not url:
-        url = "http://127.0.0.1:8000"
-    return url.rstrip("/")
 
+def run_async(coro):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
 
-API_BASE = get_backend_url()
 
 st.markdown(
     """
@@ -81,10 +96,6 @@ st.markdown(
             font-weight: 600;
             padding: 0.55rem 1rem;
         }
-        .stButton > button[kind="primary"]:hover {
-            background: linear-gradient(135deg, #1e40af 0%, #1d4ed8 100%);
-            color: #ffffff;
-        }
         .stButton > button[kind="secondary"] {
             background: #ffffff;
             color: #0f766e;
@@ -92,11 +103,6 @@ st.markdown(
             border-radius: 10px;
             font-weight: 600;
             padding: 0.55rem 1rem;
-        }
-        .stButton > button[kind="secondary"]:hover {
-            background: #f0fdfa;
-            color: #0f766e;
-            border-color: #0f766e;
         }
     </style>
     <div class="hero-card">
@@ -127,29 +133,21 @@ with btn_col1:
         else:
             with st.spinner("Fetching live weather & storm analysis..."):
                 try:
-                    resp = requests.get(
-                        f"{API_BASE}/api/analysis/{city.strip()}",
-                        params={"hours": int(hours)},
-                        timeout=30,
-                    )
-                    data = resp.json()
-                    if not resp.ok:
-                        st.error(data.get("detail") or "Failed to analyze weather.")
-                    else:
-                        loc = data.get("location", {})
-                        curr = data.get("current_weather", {})
-                        an = data.get("analysis", {})
+                    weather = run_async(get_weather(city.strip()))
+                    an = analyze_storm_risk(weather=weather, hours=int(hours))
+                    loc = weather.get("location", {})
+                    curr = weather.get("current", {})
 
-                        st.success(f"Live analysis ready for **{loc.get('name', city)}** ({loc.get('country', '')}) — Next {int(hours)}h")
-                        m1, m2, m3 = st.columns(3)
-                        m1.metric("Risk Level", str(an.get("risk_level", "N/A")))
-                        m2.metric("Risk Score", f"{an.get('risk_score', 'N/A')} / 100")
-                        temp_val = curr.get("temperature_2m", curr.get("temperature", "N/A"))
-                        m3.metric("Temperature", f"{temp_val} °C")
+                    st.success(f"Live analysis ready for **{loc.get('name', city)}** ({loc.get('country', '')}) — Next {int(hours)}h")
+                    m1, m2, m3 = st.columns(3)
+                    m1.metric("Risk Level", str(an.get("risk_level", "N/A")))
+                    m2.metric("Risk Score", f"{an.get('risk_score', 'N/A')} / 100")
+                    temp_val = curr.get("temperature_2m", curr.get("temperature", "N/A"))
+                    m3.metric("Temperature", f"{temp_val} °C")
 
-                        st.info(an.get("summary") or an.get("explanation") or "Analysis completed.")
+                    st.info(an.get("summary") or an.get("explanation") or "Analysis completed.")
                 except Exception as exc:
-                    st.error(f"Could not connect to backend ({API_BASE}): {exc}")
+                    st.error(f"Analysis failed: {exc}")
 
 with btn_col2:
     if st.button("Generate PDF", type="secondary", use_container_width=True):
@@ -158,33 +156,24 @@ with btn_col2:
         else:
             with st.spinner("Generating news-ready PDF report..."):
                 try:
-                    resp = requests.post(
-                        f"{API_BASE}/api/reports/generate/{city.strip()}",
-                        params={"hours": int(hours)},
-                        timeout=45,
+                    weather = run_async(get_weather(city.strip()))
+                    an = analyze_storm_risk(weather=weather, hours=int(hours))
+                    pdf_path = generate_weather_report_pdf(
+                        city=city.strip(),
+                        hours=int(hours),
+                        weather_data=weather,
+                        analysis_data=an,
                     )
-                    data = resp.json()
-                    if not resp.ok:
-                        st.error(data.get("detail") or "Failed to generate PDF.")
-                    else:
-                        filename = data.get("filename")
-                        download_url = data.get("download_url")
-                        st.success(f"PDF generated: **{filename}**")
-
-                        if filename and download_url:
-                            pdf_resp = requests.get(f"{API_BASE}{download_url}", timeout=30)
-                            if pdf_resp.ok:
-                                st.download_button(
-                                    label="⬇️ Download PDF Report",
-                                    data=pdf_resp.content,
-                                    file_name=filename,
-                                    mime="application/pdf",
-                                    use_container_width=True,
-                                )
-                            else:
-                                st.warning("PDF generated on server, but could not fetch bytes for download.")
+                    st.success(f"PDF generated: **{pdf_path.name}**")
+                    st.download_button(
+                        label="⬇️ Download PDF Report",
+                        data=pdf_path.read_bytes(),
+                        file_name=pdf_path.name,
+                        mime="application/pdf",
+                        use_container_width=True,
+                    )
                 except Exception as exc:
-                    st.error(f"Could not connect to backend ({API_BASE}): {exc}")
+                    st.error(f"PDF generation failed: {exc}")
 
 st.divider()
 
@@ -218,13 +207,26 @@ if st.button("Ask Agent", type="primary"):
     else:
         with st.spinner("Agent is checking live weather tools..."):
             try:
-                resp = requests.post(
-                    f"{API_BASE}/api/chat",
-                    json={"message": question.strip()},
-                    timeout=60,
+                result = run_async(
+                    weather_agent.ainvoke(
+                        {"messages": [{"role": "user", "content": question.strip()}]}
+                    )
                 )
-                data = resp.json()
-                answer = data.get("answer") or data.get("details") or data.get("error") or "No response."
-                st.markdown(answer)
+                messages = result.get("messages", [])
+                answer = ""
+                for message in reversed(messages):
+                    if getattr(message, "type", None) == "ai":
+                        content = getattr(message, "content", "")
+                        if isinstance(content, str):
+                            answer = content
+                        elif isinstance(content, list):
+                            answer = "\n".join(
+                                block.get("text", "")
+                                for block in content
+                                if isinstance(block, dict) and block.get("type") == "text"
+                            )
+                        if answer:
+                            break
+                st.markdown(answer or "The agent could not generate a response.")
             except Exception as exc:
-                st.error(f"Chat request failed ({API_BASE}): {exc}")
+                st.error(f"Agent request failed: {exc}")
