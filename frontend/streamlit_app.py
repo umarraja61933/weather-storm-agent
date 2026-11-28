@@ -245,9 +245,12 @@ st.markdown(
             margin: 0;
         }
 
-        /* Input & Text Visibility Fixes */
-        label, .stCaption, .stMarkdown p {
-            color: #e2e8f0 !important;
+        /* Bright & Readable Markdown / Headings / Lists */
+        h1, h2, h3, h4, h5, h6, .stMarkdown h1, .stMarkdown h2, .stMarkdown h3, .stMarkdown h4 {
+            color: #7dd3fc !important;
+        }
+        label, .stCaption, .stMarkdown p, .stMarkdown li, .stMarkdown span, .stMarkdown strong {
+            color: #f1f5f9 !important;
         }
         .stTextInput input, .stNumberInput input, .stTextArea textarea {
             background-color: #ffffff !important;
@@ -287,11 +290,6 @@ st.markdown(
             color: #ffffff !important;
             -webkit-text-fill-color: #ffffff !important;
             border: 1px solid #6ee7b7 !important;
-        }
-        .stDownloadButton > button:hover {
-            background: linear-gradient(135deg, #047857 0%, #0f766e 100%) !important;
-            color: #ffffff !important;
-            -webkit-text-fill-color: #ffffff !important;
         }
 
         /* Live Weather Banner & Horizontal Cards */
@@ -386,13 +384,15 @@ st.markdown(
         .hr-rain { font-size: 11px; font-weight: 600; color: #7dd3fc; margin-top: 4px; }
         .hr-wind { font-size: 10px; color: #94a3b8; margin-top: 2px; }
 
-        .chat-answer-card {
-            background: rgba(15, 23, 42, 0.88);
-            border: 1px solid rgba(125, 211, 252, 0.28);
+        /* Classic Clean Response Box (Like Earlier) */
+        .agent-response-box {
+            background: rgba(15, 23, 42, 0.90);
+            border: 1px solid rgba(125, 211, 252, 0.35);
+            border-left: 4px solid #38bdf8;
             border-radius: 14px;
-            padding: 16px 18px;
-            margin-top: 12px;
-            color: #f8fafc;
+            padding: 18px 22px;
+            margin-top: 14px;
+            box-shadow: 0 10px 24px rgba(2, 6, 23, 0.35);
         }
     </style>
 
@@ -590,14 +590,11 @@ if "agent_question" not in st.session_state:
     st.session_state.agent_question = "Will it rain in Lahore in the next 6 hours? Explain the storm risk."
 if "agent_reply" not in st.session_state:
     st.session_state.agent_reply = ""
-if "last_asked_question" not in st.session_state:
-    st.session_state.last_asked_question = ""
 
 
 def trigger_agent_from_input():
     q = st.session_state.get("agent_question", "").strip()
     if q:
-        st.session_state.last_asked_question = q
         st.session_state.agent_reply = run_agent_query(q)
 
 
@@ -628,13 +625,11 @@ if st.button("Ask Agent", type="primary"):
     else:
         with st.spinner("Agent is checking live weather..."):
             try:
-                st.session_state.last_asked_question = q_text
                 st.session_state.agent_reply = run_agent_query(q_text)
             except Exception as exc:
                 st.error(f"Agent request failed: {exc}")
 
 if st.session_state.agent_reply:
-    with st.chat_message("user"):
-        st.write(st.session_state.last_asked_question)
-    with st.chat_message("assistant"):
-        st.markdown(st.session_state.agent_reply)
+    st.markdown('<div class="agent-response-box">', unsafe_allow_html=True)
+    st.markdown(st.session_state.agent_reply)
+    st.markdown("</div>", unsafe_allow_html=True)
