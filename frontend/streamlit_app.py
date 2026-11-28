@@ -38,6 +38,84 @@ def run_async(coro):
         loop.close()
 
 
+def decode_weather_code(code) -> tuple[str, str]:
+    """Translate WMO weather code into a human-readable condition and icon."""
+    if code is None:
+        return "Live Conditions", "🌤️"
+    try:
+        c = int(code)
+    except (ValueError, TypeError):
+        return str(code), "🌤️"
+
+    if c == 0:
+        return "Clear Sky / Sunny", "☀️"
+    if c in (1, 2):
+        return "Mostly Clear / Partly Cloudy", "⛅"
+    if c == 3:
+        return "Overcast / Cloudy", "☁️"
+    if c in (45, 48):
+        return "Fog / Mist", "🌫️"
+    if c in (51, 53, 55, 56, 57):
+        return "Light Drizzle", "🌦️"
+    if c in (61, 63, 65, 66, 67, 80, 81, 82):
+        return "Rain / Showers", "🌧️"
+    if c in (71, 73, 75, 77, 85, 86):
+        return "Snowfall", "❄️"
+    if c in (95, 96, 99):
+        return "Thunderstorm / Severe Storm", "⛈️"
+    return f"Weather Code {c}", "🌤️"
+
+
+def get_risk_colors(level: str) -> tuple[str, str, str]:
+    """Return (bg_color, text_color, border_color) based on storm risk level."""
+    lv = str(level).lower()
+    if "high" in lv or "severe" in lv or "extreme" in lv:
+        return "#fef2f2", "#b91c1c", "#fecaca"
+    if "mod" in lv or "med" in lv:
+        return "#fffbeb", "#b45309", "#fde68a"
+    return "#ecfdf5", "#047857", "#a7f3d0"
+
+
+def build_detailed_summary(
+    city_name: str,
+    country: str,
+    hours: int,
+    condition_text: str,
+    temp,
+    humidity,
+    wind,
+    pressure,
+    precip,
+    risk_level: str,
+    risk_score,
+    base_summary: str,
+    factors: list,
+) -> str:
+    """Create a rich, meteorologist-style weather & storm briefing."""
+    place = f"{city_name}, {country}".strip(", ")
+    temp_str = f"{temp}°C" if temp != "N/A" else "N/A"
+    hum_str = f"{humidity}%" if humidity != "N/A" else "N/A"
+    wind_str = f"{wind} km/h" if wind != "N/A" else "N/A"
+    pres_str = f"{pressure} hPa" if pressure != "N/A" else "N/A"
+    precip_str = f"{precip} mm" if precip != "N/A" else "0.0 mm"
+
+    lines = [
+        f"**Current Conditions in {place}:** Currently experiencing **{condition_text}** with an ambient temperature of **{temp_str}**, relative humidity at **{hum_str}**, surface wind speed of **{wind_str}**, atmospheric pressure around **{pres_str}**, and current precipitation of **{precip_str}**.",
+        f"**Next {hours}-Hour Storm & Rain Outlook:** The overall **Storm & Rain Risk Level is {risk_level}** with a computed **Storm Risk Score of {risk_score}/100**. {base_summary}",
+    ]
+
+    if factors:
+        clean_factors = "; ".join(str(f) for f in factors)
+        lines.append(f"**Key Meteorological Indicators:** {clean_factors}")
+    else:
+        if str(risk_level).lower() == "low":
+            lines.append(
+                "**Key Meteorological Indicators:** Atmospheric conditions remain stable with no convective storm cells, heavy rainfall, or hazardous wind gusts projected in this forecast window."
+            )
+
+    return "\n\n".join(lines)
+
+
 st.markdown(
     """
     <style>
@@ -81,12 +159,82 @@ st.markdown(
             margin-top: 6px;
             margin-bottom: 4px;
         }
-        div[data-testid="stMetric"] {
+        .weather-banner {
+            background: #ffffff;
+            border: 1px solid #dbeafe;
+            border-left: 5px solid #2563eb;
+            border-radius: 14px;
+            padding: 16px 20px;
+            margin: 14px 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+        }
+        .wb-left h3 {
+            margin: 0 0 4px 0;
+            font-size: 18px;
+            color: #0f172a;
+        }
+        .wb-left p {
+            margin: 0;
+            font-size: 13px;
+            color: #475569;
+        }
+        .wb-right {
+            text-align: right;
+        }
+        .wb-temp {
+            font-size: 26px;
+            font-weight: 800;
+            color: #1e3a8a;
+            line-height: 1.1;
+        }
+        .wb-cond {
+            font-size: 13px;
+            font-weight: 600;
+            color: #0f766e;
+            margin-top: 3px;
+        }
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+        @media (max-width: 640px) {
+            .kpi-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .kpi-card {
             background: #ffffff;
             border: 1px solid #e2e8f0;
-            padding: 14px 16px;
             border-radius: 14px;
+            padding: 14px 16px;
             box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+        }
+        .kpi-label {
+            font-size: 12px;
+            font-weight: 600;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            margin-bottom: 6px;
+        }
+        .kpi-value {
+            font-size: 21px;
+            font-weight: 800;
+            color: #0f172a;
+            line-height: 1.2;
+            word-break: break-word;
+        }
+        .kpi-sub {
+            font-size: 12px;
+            color: #475569;
+            margin-top: 4px;
         }
         .stButton > button[kind="primary"] {
             background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
@@ -138,14 +286,101 @@ with btn_col1:
                     loc = weather.get("location", {})
                     curr = weather.get("current", {})
 
-                    st.success(f"Live analysis ready for **{loc.get('name', city)}** ({loc.get('country', '')}) — Next {int(hours)}h")
-                    m1, m2, m3 = st.columns(3)
-                    m1.metric("Risk Level", str(an.get("risk_level", "N/A")))
-                    m2.metric("Risk Score", f"{an.get('risk_score', 'N/A')} / 100")
-                    temp_val = curr.get("temperature_2m", curr.get("temperature", "N/A"))
-                    m3.metric("Temperature", f"{temp_val} °C")
+                    city_label = loc.get("name", city.strip())
+                    country_label = loc.get("country", "")
+                    lat = loc.get("latitude", "")
+                    lon = loc.get("longitude", "")
 
-                    st.info(an.get("summary") or an.get("explanation") or "Analysis completed.")
+                    temp_val = curr.get("temperature_2m", curr.get("temperature", "N/A"))
+                    hum_val = curr.get("relative_humidity_2m", curr.get("humidity", "N/A"))
+                    wind_val = curr.get("wind_speed_10m", curr.get("wind_speed", "N/A"))
+                    pres_val = curr.get("surface_pressure", curr.get("pressure_msl", "N/A"))
+                    precip_val = curr.get("precipitation", 0.0)
+                    w_code = curr.get("weather_code")
+                    cond_text, cond_icon = decode_weather_code(w_code)
+
+                    risk_level = str(an.get("risk_level", "Low"))
+                    risk_score = an.get("risk_score", 0)
+                    bg_c, txt_c, brd_c = get_risk_colors(risk_level)
+
+                    coord_str = f"Lat {lat}, Lon {lon} • " if lat != "" and lon != "" else ""
+
+                    # Top Weather Condition Banner
+                    st.markdown(
+                        f"""
+                        <div class="weather-banner">
+                            <div class="wb-left">
+                                <h3>📍 {city_label}{f', {country_label}' if country_label else ''}</h3>
+                                <p>{coord_str}Forecast Window: Next <strong>{int(hours)} Hours</strong></p>
+                            </div>
+                            <div class="wb-right">
+                                <div class="wb-temp">{cond_icon} {temp_val} °C</div>
+                                <div class="wb-cond">{cond_text}</div>
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+                    # 6 Full-Width Weather & Storm Cards (No Truncation)
+                    st.markdown(
+                        f"""
+                        <div class="kpi-grid">
+                            <div class="kpi-card" style="background:{bg_c}; border-color:{brd_c};">
+                                <div class="kpi-label" style="color:{txt_c};">Storm &amp; Rain Risk</div>
+                                <div class="kpi-value" style="color:{txt_c};">{risk_level} Risk</div>
+                                <div class="kpi-sub" style="color:{txt_c};">Next {int(hours)}h severe weather threat</div>
+                            </div>
+                            <div class="kpi-card">
+                                <div class="kpi-label">Storm Risk Score</div>
+                                <div class="kpi-value">{risk_score} / 100</div>
+                                <div class="kpi-sub">0 = Calm • 100 = Severe Storm</div>
+                            </div>
+                            <div class="kpi-card">
+                                <div class="kpi-label">Temperature</div>
+                                <div class="kpi-value">{temp_val} °C</div>
+                                <div class="kpi-sub">Live ambient air temperature</div>
+                            </div>
+                            <div class="kpi-card">
+                                <div class="kpi-label">Relative Humidity</div>
+                                <div class="kpi-value">{hum_val} %</div>
+                                <div class="kpi-sub">Moisture &amp; cloud saturation</div>
+                            </div>
+                            <div class="kpi-card">
+                                <div class="kpi-label">Wind Speed</div>
+                                <div class="kpi-value">{wind_val} km/h</div>
+                                <div class="kpi-sub">10m surface wind velocity</div>
+                            </div>
+                            <div class="kpi-card">
+                                <div class="kpi-label">Pressure &amp; Rain</div>
+                                <div class="kpi-value">{pres_val} hPa</div>
+                                <div class="kpi-sub">Current Precipitation: {precip_val} mm</div>
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+                    # Rich Meteorologist-Style Assessment
+                    base_sum = an.get("summary") or an.get("explanation") or "No severe weather anomalies detected."
+                    factors = an.get("factors") or an.get("reasons") or []
+                    detailed_report = build_detailed_summary(
+                        city_name=city_label,
+                        country=country_label,
+                        hours=int(hours),
+                        condition_text=cond_text,
+                        temp=temp_val,
+                        humidity=hum_val,
+                        wind=wind_val,
+                        pressure=pres_val,
+                        precip=precip_val,
+                        risk_level=risk_level,
+                        risk_score=risk_score,
+                        base_summary=base_sum,
+                        factors=factors,
+                    )
+                    st.info(detailed_report)
+
                 except Exception as exc:
                     st.error(f"Analysis failed: {exc}")
 
